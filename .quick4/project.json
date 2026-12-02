@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-spacer-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "6ce35c23653304ea1c609e2700e01daab40c92cd",
+  "inspected_cmake_blob": "80c05ef380e5a0e535707affc0908c0923f86598",
+  "mode": "custom-renderer",
+  "profile": null,
+  "target": "SkellSpacerUIAudit",
+  "option": "SKELL_ENABLE_EDITOR_AUDIT",
+  "juce_tag": "8.0.12",
+  "verification": "preflight-only; native exact-revision checks required"
+}
