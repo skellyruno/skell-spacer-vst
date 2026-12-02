@@ -33,13 +33,24 @@ jobs:
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -Wconversion -Werror -I Source tests/realtime_allocation_test.cpp -o realtime_allocation_test
           ./realtime_allocation_test
+      - name: Experimental phase-band detector regression
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-phase-band-key-r8'
+        run: |
+          g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -Werror -I Source/shared/SkellNative tests/detector_display_tests.cpp -o detector_display_test
+          ./detector_display_test
+          g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -DSKELL_WITH_PHASE_BAND_KEY=1 -I Source tests/live_dsp_test.cpp -o experimental_live_test
+          ./experimental_live_test
+          g++ -O2 -std=c++17 -Wall -Wextra -Wconversion -Werror -DSKELL_WITH_PHASE_BAND_KEY=1 -pthread -I Source tests/display_rt_test.cpp -o experimental_display_test
+          ./experimental_display_test
+          g++ -O2 -std=c++17 -Wall -Wextra -Wconversion -Werror -DSKELL_WITH_PHASE_BAND_KEY=1 -I Source tests/realtime_allocation_test.cpp -o experimental_allocation_test
+          ./experimental_allocation_test
   build:
     runs-on: windows-latest
     needs: dsp-tests
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -A x64 -DSKELL_ENABLE_EDITOR_AUDIT=${{ github.event_name == 'pull_request' && 'ON' || 'OFF' }}
+        run: cmake -S . -B build -A x64 -DSKELL_ENABLE_EDITOR_AUDIT=${{ github.event_name == 'pull_request' && 'ON' || 'OFF' }} -DSKELL_SPACER_PHASE_BAND_KEY=${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-phase-band-key-r8' && 'ON' || 'OFF' }}
       - name: Build
         run: cmake --build build --config Release --parallel 2
       - name: Package
@@ -55,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 7
-          name: skell-spacer-vst-Windows-VST3
+          name: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/spatial-phase-band-key-r8' && 'skell-spacer-experimental-phase-band-Windows-VST3' || 'skell-spacer-vst-Windows-VST3' }}
           path: skell-spacer-vst-Windows-VST3.zip
           if-no-files-found: error
 

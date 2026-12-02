@@ -146,8 +146,13 @@ int main() {
       float* heard[2] = { monitor.l.data()+pos, monitor.r.data()+pos };
       e.process(track,key,2,2,len,heard);
     }
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+    check(monitor.l == sc.l && monitor.r == sc.r && amp(monitor.l,fs,1000) > 0.10,
+          "Listen preserves filtered stereo key",amp(monitor.l,fs,1000));
+#else
     check(monitor.l == monitor.r && amp(monitor.l,fs,1000) > 0.10,
           "Listen output follows the audible phase-safe detector",amp(monitor.l,fs,1000));
+#endif
   }
   { // pan in L/R mode
     auto in = sine(48000, fs, 1000, 0.2f), sc = sine(48000, fs, 1000, 0.4f);
