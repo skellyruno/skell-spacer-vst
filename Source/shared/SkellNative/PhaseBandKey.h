@@ -12,15 +12,28 @@ namespace skellnative::spatial {
 template<std::size_t Bands> class PhaseBandKey {
 public:
     static_assert(Bands>0&&Bands<=256,"bounded filter bank");
-    void reset() noexcept {mid_={};side_={};stereo_=false;}
+    void reset() noexcept {mid_={};side_={};stereo_=false;sideActive_=false;}
     void process(float l,float r,bool stereo,std::size_t count,const float* a1,const float* a2,
                  const float* a3,const float* k,const float* coeff) noexcept {
         count=std::min(count,Bands);
         if(!a1||!a2||!a3||!k||!coeff)return;
         l=std::isfinite(l)?l:0.f;r=std::isfinite(r)?r:0.f;
-        if(stereo!=stereo_){side_={};stereo_=stereo;}
+        if(stereo!=stereo_){side_={};stereo_=stereo;sideActive_=false;}
         analyse(mid_,stereo?.5f*(l+r):l,count,a1,a2,a3,k,coeff);
-        if(stereo)analyse(side_,.5f*(l-r),count,a1,a2,a3,k,coeff);
+        if(stereo){
+            const float difference=.5f*(l-r);
+            // A never-excited side bank has only the numerical denormal floor.
+            // Once excited, keep processing its full tail until reset or mono.
+            sideActive_=sideActive_||difference!=0.f;
+            if(sideActive_)analyse(side_,difference,count,a1,a2,a3,k,coeff);
+        }
+    }
+    void copyPower(float* destination,std::size_t count) const noexcept {
+        if(!destination)return;
+        count=std::min(count,Bands);
+        if(stereo_&&sideActive_){
+            for(std::size_t i=0;i<count;++i)destination[i]=std::max(mid_.power[i],side_.power[i]);
+        }else std::copy_n(mid_.power.data(),count,destination);
     }
     float power(std::size_t i) const noexcept {
         if(i>=Bands)return 0.f;
@@ -31,16 +44,19 @@ private:
     static void analyse(Bank& b,float x,std::size_t count,const float* a1,const float* a2,
                         const float* a3,const float* k,const float* coef) noexcept {
         x+=1e-25f;
+        float* __restrict s0=b.s0.data();float* __restrict s1=b.s1.data();
+        float* __restrict s2=b.s2.data();float* __restrict s3=b.s3.data();
+        float* __restrict pw=b.power.data();
         for(std::size_t i=0;i<count;++i){
-            float v3=x-b.s1[i];float v1=a1[i]*b.s0[i]+a2[i]*v3;
-            float v2=b.s1[i]+a2[i]*b.s0[i]+a3[i]*v3;
-            b.s0[i]=2.f*v1-b.s0[i];b.s1[i]=2.f*v2-b.s1[i];
-            const float y=v1*k[i];v3=y-b.s3[i];
-            v1=a1[i]*b.s2[i]+a2[i]*v3;v2=b.s3[i]+a2[i]*b.s2[i]+a3[i]*v3;
-            b.s2[i]=2.f*v1-b.s2[i];b.s3[i]=2.f*v2-b.s3[i];
-            const float z=v1*k[i];b.power[i]+=(z*z-b.power[i])*coef[i]+1e-30f;
+            float v3=x-s1[i];float v1=a1[i]*s0[i]+a2[i]*v3;
+            float v2=s1[i]+a2[i]*s0[i]+a3[i]*v3;
+            s0[i]=2.f*v1-s0[i];s1[i]=2.f*v2-s1[i];
+            const float y=v1*k[i];v3=y-s3[i];
+            v1=a1[i]*s2[i]+a2[i]*v3;v2=s3[i]+a2[i]*s2[i]+a3[i]*v3;
+            s2[i]=2.f*v1-s2[i];s3[i]=2.f*v2-s3[i];
+            const float z=v1*k[i];pw[i]+=(z*z-pw[i])*coef[i]+1e-30f;
         }
     }
-    Bank mid_{},side_{};bool stereo_=false;
+    Bank mid_{},side_{};bool stereo_=false,sideActive_=false;
 };
 } // namespace skellnative::spatial

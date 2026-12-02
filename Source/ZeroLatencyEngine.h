@@ -435,6 +435,10 @@ private:
     const float h = params.smooth * 0.5f * (float)kBandsPerOct;   // spread (in bands) of the detected power (up to 1/2 octave)
     {
       float ps[kBands], curPeak = 0.f;
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+      float keyPower[kBands]{};
+      phaseBandKey.copyPower(keyPower, static_cast<std::size_t>(nb));
+#endif
       for (int i = 0; i < nb; ++i) {
         float sum = 0.f, wsum = 0.f;
         for (int j = -kSpan; j <= kSpan; ++j) {
@@ -442,7 +446,7 @@ private:
           if (q < 0 || q >= nb) continue;
           const float w = clamp01(h - (float)std::abs(j) + 1.f);
 #if defined(SKELL_WITH_PHASE_BAND_KEY)
-          sum += w * phaseBandKey.power(static_cast<std::size_t>(q));
+          sum += w * keyPower[q];
 #else
           sum += w * anaPow[q];
 #endif

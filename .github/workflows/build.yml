@@ -38,6 +38,9 @@ jobs:
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -Werror -I Source/shared/SkellNative tests/detector_display_tests.cpp -o detector_display_test
           ./detector_display_test
+          g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -Wconversion -Werror -I Source/shared tests/phase_key_parity.cpp -o phase_key_parity
+          ./phase_key_parity
+          ./phase_key_parity --bench
           g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -DSKELL_WITH_PHASE_BAND_KEY=1 -I Source tests/live_dsp_test.cpp -o experimental_live_test
           ./experimental_live_test
           g++ -O2 -std=c++17 -Wall -Wextra -Wconversion -Werror -DSKELL_WITH_PHASE_BAND_KEY=1 -pthread -I Source tests/display_rt_test.cpp -o experimental_display_test
