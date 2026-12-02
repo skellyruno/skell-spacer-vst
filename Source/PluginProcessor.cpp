@@ -172,7 +172,11 @@ void SkellAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
       listenMix = listenMix < listenTarget ? juce::jmin(listenTarget, listenMix + listenStep) : juce::jmax(listenTarget, listenMix - listenStep);
       for (int c = 0; c < nMain; ++c) {
         // Listen hears the exact mono key feeding analyse(), including anti-phase recovery.
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+        const float s = scMon[c][i]; // filtered stereo input; mono uses safe fold-down
+#else
         const float s = scMon[0][i];
+#endif
         chunk[c][i] += (s - chunk[c][i]) * listenMix;
       }
     }

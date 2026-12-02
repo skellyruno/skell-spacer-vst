@@ -8,6 +8,10 @@
 // Spectrum FFT and response visualizations are UI-thread-only; audio publishes atomic snapshots.
 #include <cstdint>
 #include "SpacerDSP.h"
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+#include "shared/SkellNative/PhaseBandKey.h"
+#include "shared/SkellNative/DetectorDisplay.h"
+#endif
 
 namespace skell {
 
@@ -192,10 +196,23 @@ public:
         }
         if (scOut) {
           // Export the actual phase-safe, post-filter detector key to Listen.
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+          const float rightKey = nSc >= 2 ? s1 : s0;
+          if (scOut[0]) scOut[0][i] = skellnative::spatial::detectorAudition(s0, rightKey, d, 0, nCh);
+          if (scOut[1]) scOut[1][i] = skellnative::spatial::detectorAudition(s0, rightKey, d, 1, nCh);
+#else
           if (scOut[0]) scOut[0][i] = d;
           if (scOut[1]) scOut[1][i] = d;
+#endif
         }
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+        // Independent band power avoids global mid/side cancellation.
+        // The existing audio monitor is still the broadband fold-down.
+        phaseBandKey.process(s0, s1, nSc >= 2, static_cast<std::size_t>(nb),
+                             anaA1, anaA2, anaA3, anaK, anaPowCoef);
+#else
         analyse(d);
+#endif
       }
       feedDisplay(nCh > 1 ? 0.5f * (x0 + x1) : x0, d);
 
@@ -254,6 +271,15 @@ public:
       mainDb[i] = 10.f * std::log10(std::max(m, 1e-12f));
       scDb[i] = 10.f * std::log10(std::max(sc, 1e-12f));
     }
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+    float detector[kBands]{};
+    for (int j = 0; j < work.nb; ++j)
+      detector[j] = dispDetector[j].load(std::memory_order_relaxed);
+    for (int i = 0; i < kDisp; ++i) {
+      const double f = 20. * std::pow(1000., static_cast<double>(i) / (kDisp - 1));
+      scDb[i] = skellnative::spatial::detectorDisplayDb(detector, static_cast<std::size_t>(work.nb), f);
+    }
+#endif
     float cut[kMaxCh][kBands];
     for (int c = 0; c < kMaxCh; ++c)
       for (int j = 0; j < kBands; ++j)
@@ -341,6 +367,11 @@ private:
     for (auto& c : scLp) for (auto& f : c) f.ic1 = f.ic2 = 0.f;
     std::memset(anaS, 0, sizeof anaS);
     std::memset(anaPow, 0, sizeof anaPow);
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+    phaseBandKey.reset();
+    std::fill(detectorPower, detectorPower + kBands, 0.f);
+    for (auto& power : dispDetector) power.store(0.f, std::memory_order_relaxed);
+#endif
   }
   void resetBells() { for (auto& c : bell) for (auto& b : c) { b.ic1 = b.ic2 = 0.f; } }
 
@@ -404,15 +435,27 @@ private:
     const float h = params.smooth * 0.5f * (float)kBandsPerOct;   // spread (in bands) of the detected power (up to 1/2 octave)
     {
       float ps[kBands], curPeak = 0.f;
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+      float keyPower[kBands]{};
+      phaseBandKey.copyPower(keyPower, static_cast<std::size_t>(nb));
+#endif
       for (int i = 0; i < nb; ++i) {
         float sum = 0.f, wsum = 0.f;
         for (int j = -kSpan; j <= kSpan; ++j) {
           const int q = i + j;
           if (q < 0 || q >= nb) continue;
           const float w = clamp01(h - (float)std::abs(j) + 1.f);
-          sum += w * anaPow[q]; wsum += w;
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+          sum += w * keyPower[q];
+#else
+          sum += w * anaPow[q];
+#endif
+          wsum += w;
         }
         ps[i] = 2.f * sum / wsum;                 // unity-peak band-pass: sine power A^2/2 -> A^2
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+        detectorPower[i] = ps[i];
+#endif
         curPeak = std::max(curPeak, ps[i] * density[i]);
       }
       peak = std::max(curPeak, peak * peakDecay);
@@ -490,6 +533,10 @@ private:
     dispPos = (dispPos + 1) & (kDispN - 1);
     if (++dispCount >= kDispN / 2) {
       dispCount = 0;
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+      for (int j = 0; j < nb; ++j)
+        dispDetector[j].store(detectorPower[j], std::memory_order_relaxed);
+#endif
       for (int c = 0; c < kMaxCh; ++c)
         for (int j = 0; j < kBands; ++j)
           dispApplied[c][j].store(applied[c][j], std::memory_order_relaxed);
@@ -544,6 +591,11 @@ private:
   float kernC[kBands][2 * kReach + 1] = {}, kernM[kBands][2 * kReach + 1] = {}, solved[kBands] = {}, lsStep = 0.f;
   float density[kBands] = {}, bellQ[kBands] = {}, anaK[kBands] = {}, anaA1[kBands] = {}, anaA2[kBands] = {}, anaA3[kBands] = {}, anaPowCoef[kBands] = {};
   float anaS[4][kBands] = {}, anaPow[kBands] = {};
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+  skellnative::spatial::PhaseBandKey<kBands> phaseBandKey;
+  float detectorPower[kBands]{};
+  std::atomic<float> dispDetector[kBands]{};
+#endif
   float env[kBands] = {}, applied[kMaxCh][kBands] = {};   // applied: the cut (dB) each bell really makes
   Bell bell[kMaxCh][kBands];
   Svf scHp[kMaxCh][2], scLp[kMaxCh][2];

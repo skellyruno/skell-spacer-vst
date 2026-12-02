@@ -352,7 +352,11 @@ SkellAudioProcessorEditor::SkellAudioProcessorEditor(SkellAudioProcessor& p)
   power.setTooltip("Power: on = ducking active, off = bypass (crossfaded, delay-aligned)");
   power.setComponentID("icon_power");
   listen.setComponentID("icon_listen");
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+  listen.setTooltip("Listen: audition the filtered sidechain. Spectrum shows independent detector-band power.");
+#else
   listen.setTooltip("Listen: hear the sidechain instead of the track, to tune what drives the ducking");
+#endif
   pan.setTooltip("Pan: where the ducking is applied. Centre = both sides; left/right = only that side "
                  "(in M/S mode: left = Mid only, right = Side only)");
   msToggle.setTooltip("Switch Pan between Left/Right and Mid/Side");
