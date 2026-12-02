@@ -1,0 +1,7 @@
+# Experimental phase-safe per-band detector
+
+Actual zero-latency engine analysis integration. Exact shared PhaseBandKey.h from SkellNative b6850089758d56d37ed3469e4822588ffbca9d08, blob 4a9fd62ac678e3aa5b14848e0524a554b66d3bea. Instead of a single broadband mid/side decision, analyse filtered L/R mid and side independently and select the stronger power in each band. Existing bell solver, controls, automation, state and reported latency unchanged. Default option OFF; enable with -DSKELL_SPACER_PHASE_BAND_KEY=ON. No FFT or lookahead, but the stereo detector filter-bank workload increases. Existing Listen and spectrum side signal continue to monitor the original broadband fold-down; they are not exact representations of independent per-band power in this experimental mode. This discrepancy must be resolved before default activation.
+
+Shared component: local GCC Release and ASan/UBSan pass at 44.1/48/96/192 kHz. Synthetic in-phase 500 Hz plus antiphase 3 kHz detector test showed 59.4–59.7 dB higher high-band power vs mono fold leakage, preserving low-band power. This is not a measured ducking depth or real audio improvement. Actual plugin compilation, CPU regression, output/listen/display consistency, real audio A/B and Windows/host/UI validation remain outstanding.
+
+Standalone shared component: cmake -S . -B build-band-test -DSKELL_SPACER_PHASE_BAND_TEST_ONLY=ON; cmake --build build-band-test; ctest --test-dir build-band-test --output-on-failure. Keep draft.

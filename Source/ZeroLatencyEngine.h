@@ -8,6 +8,9 @@
 // Spectrum FFT and response visualizations are UI-thread-only; audio publishes atomic snapshots.
 #include <cstdint>
 #include "SpacerDSP.h"
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+#include "shared/SkellNative/PhaseBandKey.h"
+#endif
 
 namespace skell {
 
@@ -195,7 +198,14 @@ public:
           if (scOut[0]) scOut[0][i] = d;
           if (scOut[1]) scOut[1][i] = d;
         }
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+        // Independent band power avoids global mid/side cancellation.
+        // The existing audio monitor is still the broadband fold-down.
+        phaseBandKey.process(s0, s1, nSc >= 2, static_cast<std::size_t>(nb),
+                             anaA1, anaA2, anaA3, anaK, anaPowCoef);
+#else
         analyse(d);
+#endif
       }
       feedDisplay(nCh > 1 ? 0.5f * (x0 + x1) : x0, d);
 
@@ -341,6 +351,9 @@ private:
     for (auto& c : scLp) for (auto& f : c) f.ic1 = f.ic2 = 0.f;
     std::memset(anaS, 0, sizeof anaS);
     std::memset(anaPow, 0, sizeof anaPow);
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+    phaseBandKey.reset();
+#endif
   }
   void resetBells() { for (auto& c : bell) for (auto& b : c) { b.ic1 = b.ic2 = 0.f; } }
 
@@ -410,7 +423,12 @@ private:
           const int q = i + j;
           if (q < 0 || q >= nb) continue;
           const float w = clamp01(h - (float)std::abs(j) + 1.f);
-          sum += w * anaPow[q]; wsum += w;
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+          sum += w * phaseBandKey.power(static_cast<std::size_t>(q));
+#else
+          sum += w * anaPow[q];
+#endif
+          wsum += w;
         }
         ps[i] = 2.f * sum / wsum;                 // unity-peak band-pass: sine power A^2/2 -> A^2
         curPeak = std::max(curPeak, ps[i] * density[i]);
@@ -544,6 +562,9 @@ private:
   float kernC[kBands][2 * kReach + 1] = {}, kernM[kBands][2 * kReach + 1] = {}, solved[kBands] = {}, lsStep = 0.f;
   float density[kBands] = {}, bellQ[kBands] = {}, anaK[kBands] = {}, anaA1[kBands] = {}, anaA2[kBands] = {}, anaA3[kBands] = {}, anaPowCoef[kBands] = {};
   float anaS[4][kBands] = {}, anaPow[kBands] = {};
+#if defined(SKELL_WITH_PHASE_BAND_KEY)
+  skellnative::spatial::PhaseBandKey<kBands> phaseBandKey;
+#endif
   float env[kBands] = {}, applied[kMaxCh][kBands] = {};   // applied: the cut (dB) each bell really makes
   Bell bell[kMaxCh][kBands];
   Svf scHp[kMaxCh][2], scLp[kMaxCh][2];
