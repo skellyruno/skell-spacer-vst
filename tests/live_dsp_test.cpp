@@ -67,6 +67,34 @@ int main() {
     p.amount = 1.f; p.power = false; e.setParams(p); run(e, in, &sc, 256);
     check(in.l == ref.l, "power off: bit-identical");
   }
+  { // A disconnected key must never expose stale Listen buffer contents.
+    for (double rate : {44100., 48000., 96000., 192000.}) {
+      ZeroLatencyEngine e; e.prepare(rate); auto q = full();
+      q.smart = 1.f; q.phaseProtect = 1.f; e.setParams(q);
+      auto track = sine(4096, rate, 700, 0.25f);
+      auto key = sine(4096, rate, 700, 0.6f);
+      auto monitor = key;
+      float* x[2] = {track.l.data(), track.r.data()};
+      const float* sc[2] = {key.l.data(), key.r.data()};
+      float* out[2] = {monitor.l.data(), monitor.r.data()};
+      e.process(x, sc, 2, 2, 4096, out);
+      e.process(x, nullptr, 2, 0, 4096, out);
+      const bool silent = std::all_of(monitor.l.begin(), monitor.l.end(), [](float v){return v == 0.f;})
+                       && std::all_of(monitor.r.begin(), monitor.r.end(), [](float v){return v == 0.f;});
+      check(silent, "disconnected monitor is explicitly zeroed", rate);
+      // The peak guard's denormal threshold must not mute a fully dry normal float.
+      q.power = false; e.setParams(q);
+      auto dry = sine(8192, rate, 700, 0.25f); run(e, dry, nullptr, 127);
+      auto tiny = sine(4096, rate, 700, 1e-22f), original = tiny;
+      // A fresh engine with no active history also has to preserve tiny samples.
+      ZeroLatencyEngine fresh; fresh.prepare(rate); fresh.setParams(q);
+      run(fresh, tiny, nullptr, 127);
+      check(tiny.l == original.l && tiny.r == original.r, "dry normal floats remain bit exact below guard floor", rate);
+      auto after = sine(4096, rate, 700, 1e-22f), afterRef = after;
+      run(e, after, nullptr, 127);
+      check(after.l == afterRef.l && after.r == afterRef.r, "settled bypass remains bit exact after wet history", rate);
+    }
+  }
   { // block size independence
     auto p = full(); ZeroLatencyEngine a, b; a.prepare(fs); b.prepare(fs); a.setParams(p); b.setParams(p);
     auto x1 = sine(24000, fs, 1000, 0.2f), x2 = x1, sc = sine(24000, fs, 1000, 0.4f);

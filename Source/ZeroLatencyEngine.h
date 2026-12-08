@@ -257,6 +257,7 @@ public:
   void process(float* const* main, const float* const* sc, int nCh, int nSc, int nSamples, float* const* scOut = nullptr) {
     if (!main || nCh < 1 || nSamples <= 0) return;
     nCh = std::min(nCh, kMaxCh);
+    for (int c = 0; c < nCh; ++c) if (!main[c]) return;
     if (lastMainChannels != nCh) {
       // Avoid stale right-channel detector state across negotiated layout changes.
       std::memset(mainAnaS[1], 0, sizeof mainAnaS[1]);
@@ -267,14 +268,11 @@ public:
       prevIn[1] = prevOut[1] = 0.f;
       // Removed audio channels must never resurrect old IIR states or active
       // indices before the first control tick of a newly negotiated layout.
-      if (params.smart>0.f || smartBlend>0.f) {
-        for(auto& b:bell[1]) b=Bell();
-        std::fill(applied[1],applied[1]+kBands,0.f);
-        activeCount[1]=0;
-      }
+      for(auto& b:bell[1]) b=Bell();
+      std::fill(applied[1],applied[1]+kBands,0.f);
+      activeCount[1]=0;
       lastMainChannels = nCh;
     }
-    for (int c = 0; c < nCh; ++c) if (!main[c]) return;
     nSc = sc ? std::clamp(nSc, 0, kMaxCh) : 0;
     for (int c = 0; c < nSc; ++c) if (!sc[c]) { nSc = 0; break; }
 
@@ -348,12 +346,12 @@ public:
         } else {
           phaseMidEnergy = phaseSideEnergy = phaseSideBlend = 0.f;
         }
-        if (scOut) {
-          // Export the actual phase-safe, post-filter detector key to Listen.
-          if (scOut[0]) scOut[0][i] = d;
-          if (scOut[1]) scOut[1][i] = d;
-        }
         analyse(d);
+      }
+      // Always initialize the optional monitor, including disconnected keys.
+      if (scOut) {
+        if (scOut[0]) scOut[0][i] = d;
+        if (scOut[1]) scOut[1][i] = d;
       }
       const bool smartActive = params.smart > 0.f || smartBlend > 0.f;
       if (smartActive) {
@@ -374,7 +372,8 @@ public:
       feedDisplay(nCh > 1 ? 0.5f * (x0 + x1) : x0, d);
 
       float y0 = x0, y1 = x1;
-      if (mix > 0.f && anyActive) {
+      const bool wetPath = mix > 0.f && anyActive;
+      if (wetPath) {
         float a = x0, b = x1;
         if (ms) { a = (x0 + x1) * 0.5f; b = (x0 - x1) * 0.5f; }
         a = runChain(0, a);
@@ -388,6 +387,12 @@ public:
       // so it costs no delay and does nothing at all (bit-exact) unless an overshoot really happens.
       guardPk = std::max(std::max(std::fabs(x0), std::fabs(x1)), guardPk * guardDecay);
       if (guardPk < 1.0e-20f) guardPk = 0.f;        // below -400 dBFS: silence (and keeps the follower out of denormals)
+      if (!wetPath) {
+        // Fully dry means exact input, independent of previous limiter history.
+        // Retain the input peak follower for subsequent wet processing.
+        guardGain = 1.f;
+        phaseWetLimit = 1.f;
+      } else {
       if (phaseMix>0.f) {
         const float allowed=std::min(KeyIntelligence::safeWet(x0,y0,guardPk),KeyIntelligence::safeWet(x1,y1,guardPk));
         // Immediate reduction for the ceiling, but restore the wet path
@@ -403,6 +408,7 @@ public:
       if (guardGain < 1.f) { guardGain += (1.f - guardGain) * guardRelease; if (guardGain > 0.99999f) guardGain = 1.f; }
       if (outPk * guardGain > guardPk) guardGain = guardPk / outPk;
       if (guardGain < 1.f) { y0 *= guardGain; y1 *= guardGain; }
+      }
       if (smartActive) updateMeters(x0, x1, y0, y1);
       // Delta is the exact dry minus the normal processed signal, after the
       // overshoot guard. No gain boost or extra buffering. Fade monitor changes.
