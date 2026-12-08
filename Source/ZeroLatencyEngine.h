@@ -158,6 +158,14 @@ public:
         kernM[i][k + kReach] = ok ? bellDb(warp(fMid) / bellG[j], -8.f, bellQ[j]) / -8.f : 0.f;
       }
     }
+    // Cache the same coefficients in SIMD-friendly order at prepare time.
+    // The transposed gradient rows retain ascending source-row accumulation.
+    for (int k=0;k<2*kReach+1;++k) for(int i=0;i<nb;++i) {
+      forwardC[k][i]=kernC[i][k]; forwardM[k][i]=kernM[i][k];
+      const int source=i+kReach-k;
+      gradientC[k][i]=source>=0&&source<nb?kernC[source][k]:0.f;
+      gradientM[k][i]=source>=0&&source<nb?kernM[source][k]:0.f;
+    }
     // safe gradient step: 1 / (largest row sum x largest column sum) bounds the largest eigenvalue of M^T M
     float maxRow = 1.f, maxCol = 1.f; float col[kBands] = {};
     for (int i = 0; i < nb; ++i) {
@@ -967,18 +975,28 @@ private:
     req[nb] = req[nb - 1];                          // the last band has no mid-point above it: mid-point target = its own
     std::copy(solved, solved + nb, cut0);           // warm start: the previous control step's solution
     for (int it = 0; needsSolve && it < 2; ++it) {
-      float accPad[kBands + 2 * kReach] = {};
-      float* const acc = accPad + kReach;
-      for (int i = 0; i < nb; ++i) {
-        const float* kc = kernC[i]; const float* km = kernM[i]; const float* cp = cut0 + i - kReach;
-        float totC = 0.f, totM = 0.f;
-        for (int k = 0; k < 2 * kReach + 1; ++k) { totC += kc[k] * cp[k]; totM += km[k] * cp[k]; }
-        const bool top = i < nb - 1;
-        const float eC = req[i] - totC, eM = top ? 0.5f * (req[i] + req[i + 1]) - totM : 0.f;
-        float* ap = acc + i - kReach;
-        for (int k = 0; k < 2 * kReach + 1; ++k) ap[k] += kc[k] * eC + km[k] * eM;
+      float totalC[kBands]={},totalM[kBands]={};
+      for(int k=0;k<2*kReach+1;++k) {
+        const float* cp=pad+k;
+        for(int i=0;i<nb;++i) {
+          totalC[i]+=forwardC[k][i]*cp[i];
+          totalM[i]+=forwardM[k][i]*cp[i];
+        }
       }
-      for (int j = 0; j < nb; ++j) cut0[j] = std::min(2.f * kMaxCutDb, std::max(0.f, cut0[j] + lsStep * acc[j]));
+      float errorCPad[kBands+2*kReach]={},errorMPad[kBands+2*kReach]={};
+      float* ec=errorCPad+kReach;float* em=errorMPad+kReach;
+      for(int i=0;i<nb;++i) {
+        ec[i]=req[i]-totalC[i];
+        em[i]=i<nb-1?0.5f*(req[i]+req[i+1])-totalM[i]:0.f;
+      }
+      float acc[kBands]={};
+      for(int k=2*kReach;k>=0;--k) {
+        const float* epc=errorCPad+2*kReach-k;
+        const float* epm=errorMPad+2*kReach-k;
+        for(int i=0;i<nb;++i)
+          acc[i]+=gradientC[k][i]*epc[i]+gradientM[k][i]*epm[i];
+      }
+      for(int j=0;j<nb;++j) cut0[j]=std::min(2.f*kMaxCutDb,std::max(0.f,cut0[j]+lsStep*acc[j]));
     }
     std::copy(cut0, cut0 + nb, solved);
     for (int i = 0; i < nb; ++i) {
@@ -1150,6 +1168,8 @@ private:
   float earWeight[kBands][17] = {}, earSum[kBands] = {};
   float maskIn[kBands][17]={}, maskOut[kBands][17]={}, maskInSum[kBands]={},maskOutSum[kBands]={};
   int earLo[kBands] = {}, earHi[kBands] = {};
+  float forwardC[2*kReach+1][kBands]={}, forwardM[2*kReach+1][kBands]={};
+  float gradientC[2*kReach+1][kBands]={}, gradientM[2*kReach+1][kBands]={};
   float kernC[kBands][2 * kReach + 1] = {}, kernM[kBands][2 * kReach + 1] = {}, solved[kBands] = {}, lsStep = 0.f;
   float density[kBands] = {}, bellQ[kBands] = {}, anaK[kBands] = {}, anaA1[kBands] = {}, anaA2[kBands] = {}, anaA3[kBands] = {}, anaPowCoef[kBands] = {};
   float fastPowCoef[kBands] = {}, activePowCoef[kBands] = {}, detectorBlend = 0.f;

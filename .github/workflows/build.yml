@@ -195,6 +195,17 @@ jobs:
           g++ -O1 -g -mavx2 -ffp-contract=off -std=c++17 -DSKELL_WITH_AVX2_BANK=1 -fsanitize=address,undefined -fno-omit-frame-pointer -c Source/AnalysisBankAVX2.cpp -o analysis_avx2_san.o
           g++ -O1 -g -ffp-contract=off -std=c++17 -DSKELL_WITH_AVX2_BANK=1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I Source tests/avx2_bank_parity.cpp analysis_avx2_san.o -o avx2_bank_san
           ./avx2_bank_san
+      - name: Spectral solver exact immediate-parent parity
+        run: |
+          mkdir -p solver-parent/unlinked_main quality-artifacts
+          set -o pipefail
+          for h in ZeroLatencyEngine SpacerDSP LevelSensitivity DetectorResponse SpectralIntelligence MixIntelligence ProtectionCurve KeyIntelligence; do
+            git show db16903b200edf96bceea4839889be29611db0b0:Source/$h.h | sed 's/namespace skell/namespace unlinked_main_skell/g' > solver-parent/unlinked_main/$h.h
+          done
+          g++ -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Wpedantic -Werror -I Source -I solver-parent tests/main_link_efficiency.cpp -o solver_parent_parity
+          ./solver_parent_parity | tee quality-artifacts/solver-parent-parity.txt
+          g++ -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Wpedantic -Werror -DSKELL_WITH_AVX2_BANK=1 -I Source -I solver-parent tests/main_link_efficiency.cpp analysis_avx2.o -o solver_vector_parent_parity
+          ./solver_vector_parent_parity | tee quality-artifacts/solver-vector-parent-parity.txt
       - name: Offline DSP sound check with 15-second dry/key/processed WAVs
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -I Source tests/audio_render.cpp -o audio_render
