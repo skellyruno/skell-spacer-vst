@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -18,8 +19,9 @@ static double quantile(const std::vector<double>& a,double q){return a[static_ca
 int main(int argc,char** argv){
   const int seconds=argc>1?std::atoi(argv[1]):10;
   if(seconds<2||seconds>300)return 2;
+  const bool portable=argc>2&&std::strcmp(argv[2],"--portable")==0;
   bool ok=true;
-  std::puts("rate,frames,instances,smart,seconds_processed,blocks,p50_us,p99_us,max_us,budget_us,misses,ui_reads,finite");
+  std::puts("rate,frames,instances,smart,kernel,seconds_processed,blocks,p50_us,p99_us,max_us,budget_us,misses,ui_reads,finite");
   for(double rate:{48000.,192000.}) for(int count:{4,8}) for(bool smart:{false,true}){
     const int n=128,blocks=static_cast<int>(seconds*rate/n),warm=static_cast<int>(rate/n/2);
     const int stimulusFrames=static_cast<int>(rate);
@@ -32,7 +34,7 @@ int main(int argc,char** argv){
     }
     std::vector<std::unique_ptr<skell::ZeroLatencyEngine>> engines;
     skell::SpacerParams p;p.amount=.75f;p.smart=smart?1.f:0.f;p.stereoDetail=smart?1.f:0.f;p.cleanKey=smart?.65f:0.f;p.phaseProtect=smart?.65f:0.f;p.attackMs=5.f;p.releaseMs=100.f;
-    for(int j=0;j<count;++j){auto e=std::make_unique<skell::ZeroLatencyEngine>();e->prepare(rate);e->setParams(p);engines.push_back(std::move(e));}
+    for(int j=0;j<count;++j){auto e=std::make_unique<skell::ZeroLatencyEngine>();e->prepare(rate,!portable);e->setParams(p);engines.push_back(std::move(e));}
     std::atomic<bool> running{true},uiFinite{true};std::atomic<int> reads{0};
     std::thread ui([&]{std::array<float,skell::ZeroLatencyEngine::kDisp> a{},b{},c{};
       while(running.load(std::memory_order_acquire)){
@@ -58,7 +60,7 @@ int main(int argc,char** argv){
     for(auto& e:engines)finite=finite&&e->latencySamples()==0;
     finite=finite&&uiFinite.load();ok=ok&&finite;
     std::sort(times.begin(),times.end());
-    std::printf("%.0f,%d,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d,%s\n",rate,n,count,int(smart),seconds,blocks,quantile(times,.5),quantile(times,.99),times.back(),budget,misses,reads.load(),finite?"yes":"no");std::fflush(stdout);
+    std::printf("%.0f,%d,%d,%d,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d,%s\n",rate,n,count,int(smart),engines[0]->usesVectorBank()?"avx2":"portable",seconds,blocks,quantile(times,.5),quantile(times,.99),times.back(),budget,misses,reads.load(),finite?"yes":"no");std::fflush(stdout);
   }
   return ok?0:1;
 }

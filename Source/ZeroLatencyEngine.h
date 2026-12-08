@@ -13,6 +13,9 @@
 #include "SpectralIntelligence.h"
 #include "MixIntelligence.h"
 #include "KeyIntelligence.h"
+#if defined(SKELL_WITH_AVX2_BANK)
+#include "AnalysisBankAVX2.h"
+#endif
 
 namespace skell {
 
@@ -34,6 +37,13 @@ public:
   ZeroLatencyEngine() { prepare(48000.0); }
 
   int latencySamples() const { return 0; }
+  bool usesVectorBank() const noexcept {
+#if defined(SKELL_WITH_AVX2_BANK)
+    return bankKernel == &spacerbank::analyseAVX2;
+#else
+    return false;
+#endif
+  }
 
   // Diagnostic snapshots: measured power before/after processing (not monitor),
   // derivative-energy retention during detected onsets, and model-based overlap
@@ -60,7 +70,12 @@ public:
   }
 
   // Never call concurrently with process().
-  void prepare(double sampleRate) {
+  void prepare(double sampleRate, bool allowVectorBank = true) {
+#if defined(SKELL_WITH_AVX2_BANK)
+    bankKernel = allowVectorBank && spacerbank::available() ? &spacerbank::analyseAVX2 : &analyseBankPortable;
+#else
+    (void) allowVectorBank;
+#endif
     fs = std::isfinite(sampleRate) && sampleRate >= 1000.0 ? std::min(sampleRate, 384000.0) : 44100.0;
     mixStep = (float)(1.0 / (0.010 * fs));
     guardDecay = (float)std::exp(-1.0 / (0.010 * fs));
@@ -568,7 +583,7 @@ private:
   // Each state field and coefficient table is a disjoint engine-owned array.
   // Express that contract to the optimizer instead of runtime alias checks
   // on every sample of the independent stereo analysis banks.
-  static void analyseBank(float x, int count,
+  static void analyseBankPortable(float x, int count,
                           float* __restrict s0, float* __restrict s1,
                           float* __restrict s2, float* __restrict s3,
                           float* __restrict pw, const float* __restrict ca1,
@@ -587,6 +602,18 @@ private:
       const float z = v1 * ck[i];
       pw[i] += (z*z - pw[i]) * cp[i] + 1e-30f;
     }
+  }
+#if defined(SKELL_WITH_AVX2_BANK)
+  decltype(&analyseBankPortable) bankKernel = &analyseBankPortable;
+#endif
+  void analyseBank(float x,int count,float* s0,float* s1,float* s2,float* s3,
+                   float* pw,const float* ca1,const float* ca2,const float* ca3,
+                   const float* ck,const float* cp) {
+#if defined(SKELL_WITH_AVX2_BANK)
+    bankKernel(x,count,s0,s1,s2,s3,pw,ca1,ca2,ca3,ck,cp);
+#else
+    analyseBankPortable(x,count,s0,s1,s2,s3,pw,ca1,ca2,ca3,ck,cp);
+#endif
   }
   void analyseMain(int ch, float x) {
     auto& s = mainAnaS[ch];

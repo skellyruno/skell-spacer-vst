@@ -178,10 +178,23 @@ jobs:
           for h in ZeroLatencyEngine SpacerDSP LevelSensitivity DetectorResponse SpectralIntelligence MixIntelligence ProtectionCurve KeyIntelligence; do
             git show 9d68b1939ba12139a24e8c082b90302883d5b7e5:Source/$h.h | sed 's/namespace skell/namespace unlinked_main_skell/g' > bank-parent/unlinked_main/$h.h
           done
-          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic -Werror -I Source -I bank-parent tests/main_link_efficiency.cpp -o bank_parent_parity
+          # Compare both implementations under the same explicit IEEE operation boundaries.
+          # Toolchain-dependent FMA contraction otherwise changes exact floating-point comparisons.
+          g++ -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Wpedantic -Werror -I Source -I bank-parent tests/main_link_efficiency.cpp -o bank_parent_parity
           ./bank_parent_parity | tee quality-artifacts/bank-parent-parity.txt
-          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic -Werror -pthread -I Source tests/sustained_instances.cpp -o sustained_instances
+          g++ -O3 -mavx2 -ffp-contract=off -fno-lto -std=c++17 -Wall -Wextra -Wpedantic -Werror -DSKELL_WITH_AVX2_BANK=1 -c Source/AnalysisBankAVX2.cpp -o analysis_avx2.o
+          g++ -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Wpedantic -Werror -DSKELL_WITH_AVX2_BANK=1 -I Source -I bank-parent tests/main_link_efficiency.cpp analysis_avx2.o -o bank_vector_parent_parity
+          ./bank_vector_parent_parity | tee quality-artifacts/bank-vector-parent-parity.txt
+          g++ -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Wpedantic -Werror -DSKELL_WITH_AVX2_BANK=1 -I Source tests/avx2_bank_parity.cpp analysis_avx2.o -o avx2_bank_parity
+          ./avx2_bank_parity | tee quality-artifacts/avx2-bank-parity.txt
+          g++ -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -Wpedantic -Werror -DSKELL_WITH_AVX2_BANK=1 -pthread -I Source tests/sustained_instances.cpp analysis_avx2.o -o sustained_instances
+          ./sustained_instances 5 --portable | tee quality-artifacts/sustained-instances-portable.csv
           ./sustained_instances 5 | tee quality-artifacts/sustained-instances.csv
+          g++ -O2 -ffp-contract=off -std=c++17 -Wall -Wextra -Wconversion -Werror -DSKELL_WITH_AVX2_BANK=1 -I Source tests/realtime_allocation_test.cpp analysis_avx2.o -o avx2_allocation_test
+          ./avx2_allocation_test
+          g++ -O1 -g -mavx2 -ffp-contract=off -std=c++17 -DSKELL_WITH_AVX2_BANK=1 -fsanitize=address,undefined -fno-omit-frame-pointer -c Source/AnalysisBankAVX2.cpp -o analysis_avx2_san.o
+          g++ -O1 -g -ffp-contract=off -std=c++17 -DSKELL_WITH_AVX2_BANK=1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I Source tests/avx2_bank_parity.cpp analysis_avx2_san.o -o avx2_bank_san
+          ./avx2_bank_san
       - name: Offline DSP sound check with 15-second dry/key/processed WAVs
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -I Source tests/audio_render.cpp -o audio_render
@@ -214,9 +227,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Configure
-        run: cmake -S . -B build -A x64 -DSKELL_ENABLE_EDITOR_AUDIT=${{ github.event_name == 'pull_request' && 'ON' || 'OFF' }}
+        run: cmake -S . -B build -A x64 -DSKELL_ENABLE_BANK_TESTS=ON -DSKELL_ENABLE_EDITOR_AUDIT=${{ github.event_name == 'pull_request' && 'ON' || 'OFF' }}
       - name: Build
         run: cmake --build build --config Release --parallel 2
+      - name: MSVC runtime-dispatched bank parity
+        run: |
+          & .\build\Release\SkellSpacerBankParity.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify native state migration and roundtrip
         if: github.event_name == 'pull_request'
