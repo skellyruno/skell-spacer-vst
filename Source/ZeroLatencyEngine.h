@@ -268,9 +268,11 @@ public:
       prevIn[1] = prevOut[1] = 0.f;
       // Removed audio channels must never resurrect old IIR states or active
       // indices before the first control tick of a newly negotiated layout.
-      for(auto& b:bell[1]) b=Bell();
-      std::fill(applied[1],applied[1]+kBands,0.f);
-      activeCount[1]=0;
+      if (params.smart>0.f || smartBlend>0.f) {
+        for(auto& b:bell[1]) b=Bell();
+        std::fill(applied[1],applied[1]+kBands,0.f);
+        activeCount[1]=0;
+      }
       lastMainChannels = nCh;
     }
     nSc = sc ? std::clamp(nSc, 0, kMaxCh) : 0;
@@ -376,8 +378,8 @@ public:
       if (wetPath) {
         float a = x0, b = x1;
         if (ms) { a = (x0 + x1) * 0.5f; b = (x0 - x1) * 0.5f; }
-        a = runChain(0, a);
-        if (nCh > 1) b = runChain(1, b);
+        if (nCh > 1) runStereoChain(a, b);
+        else a = runChain(0, a);
         if (ms) { y0 = a + b; y1 = a - b; } else { y0 = a; y1 = b; }
         if (!std::isfinite(y0) || !std::isfinite(y1)) { resetBells(); y0 = x0; y1 = x1; }
         else if (mix < 1.f) { y0 = x0 + (y0 - x0) * mix; y1 = x1 + (y1 - x1) * mix; }
@@ -387,9 +389,9 @@ public:
       // so it costs no delay and does nothing at all (bit-exact) unless an overshoot really happens.
       guardPk = std::max(std::max(std::fabs(x0), std::fabs(x1)), guardPk * guardDecay);
       if (guardPk < 1.0e-20f) guardPk = 0.f;        // below -400 dBFS: silence (and keeps the follower out of denormals)
-      if (!wetPath) {
-        // Fully dry means exact input, independent of previous limiter history.
-        // Retain the input peak follower for subsequent wet processing.
+      if (!wetPath && (smartActive || guardPk == 0.f)) {
+        // Smart bypass is exact. Preserve Classic guard recovery at normal
+        // levels for historical parity, but never mute dry sub-floor samples.
         guardGain = 1.f;
         phaseWetLimit = 1.f;
       } else {
@@ -659,20 +661,33 @@ private:
     }
   }
 
+  static float stepBell(Bell& b, float x) {
+    const float v3 = x - b.ic2;
+    const float v1 = b.a2 * x + (b.a1 * b.ic1 - b.a2 * b.ic2);
+    const float v2 = b.ic2 + b.a2 * b.ic1 + b.a3 * v3;
+    const float nx = b.gx * x + b.m1 * (b.a1 * b.ic1 - b.a2 * b.ic2);
+    b.ic1 = 2.f * v1 - b.ic1;
+    b.ic2 = 2.f * v2 - b.ic2;
+    return nx;
+  }
   float runChain(int c, float x) {
-    for (int j = 0; j < activeCount[c]; ++j) {
-      Bell& b = bell[c][activeIndex[c][j]];
-      // x + m1*v1 with v1 = a2*x + (a1*ic1 - a2*ic2) folded into one multiply-add on x, so the serial path
-      // through the cascade is a single fused op per bell; the state update runs off that path
-      const float v3 = x - b.ic2;
-      const float v1 = b.a2 * x + (b.a1 * b.ic1 - b.a2 * b.ic2);
-      const float v2 = b.ic2 + b.a2 * b.ic1 + b.a3 * v3;
-      const float nx = b.gx * x + b.m1 * (b.a1 * b.ic1 - b.a2 * b.ic2);
-      b.ic1 = 2.f * v1 - b.ic1;
-      b.ic2 = 2.f * v2 - b.ic2;
-      x = nx;
-    }
+    for (int j = 0; j < activeCount[c]; ++j)
+      x = stepBell(bell[c][activeIndex[c][j]], x);
     return x;
+  }
+  // Interleave independent stereo chains without changing order within a channel.
+  // The CPU can overlap the serial dependency chains even with unequal cuts.
+  void runStereoChain(float& a, float& b) {
+    const int paired = std::min(activeCount[0], activeCount[1]);
+    int j = 0;
+    for (; j < paired; ++j) {
+      a = stepBell(bell[0][activeIndex[0][j]], a);
+      b = stepBell(bell[1][activeIndex[1][j]], b);
+    }
+    for (int k = j; k < activeCount[0]; ++k)
+      a = stepBell(bell[0][activeIndex[0][k]], a);
+    for (int k = j; k < activeCount[1]; ++k)
+      b = stepBell(bell[1][activeIndex[1][k]], b);
   }
 
   void updateTimeConstants() {

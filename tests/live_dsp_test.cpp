@@ -90,6 +90,10 @@ int main() {
       ZeroLatencyEngine fresh; fresh.prepare(rate); fresh.setParams(q);
       run(fresh, tiny, nullptr, 127);
       check(tiny.l == original.l && tiny.r == original.r, "dry normal floats remain bit exact below guard floor", rate);
+      auto classic = original; ZeroLatencyEngine legacy; legacy.prepare(rate);
+      auto legacyParams = q; legacyParams.smart = 0.f; legacyParams.phaseProtect = 0.f;
+      legacy.setParams(legacyParams); run(legacy, classic, nullptr, 127);
+      check(classic.l == original.l && classic.r == original.r, "Classic dry normal floats remain bit exact below guard floor", rate);
       auto after = sine(4096, rate, 700, 1e-22f), afterRef = after;
       run(e, after, nullptr, 127);
       check(after.l == afterRef.l && after.r == afterRef.r, "settled bypass remains bit exact after wet history", rate);
