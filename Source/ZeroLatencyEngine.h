@@ -565,48 +565,37 @@ private:
     onsetFast = onsetSlow = meterIn = meterOut = meterOnsetIn = meterOnsetOut = 0.f;
     prevIn[0] = prevIn[1] = prevOut[0] = prevOut[1] = 0.f;
   }
-  void analyseMain(int ch, float x) {
-    // Match the two-stage key bank; maintain separate stereo histories so
-    // anti-phase instrumentals cannot disappear from the overlap detector.
+  // Each state field and coefficient table is a disjoint engine-owned array.
+  // Express that contract to the optimizer instead of runtime alias checks
+  // on every sample of the independent stereo analysis banks.
+  static void analyseBank(float x, int count,
+                          float* __restrict s0, float* __restrict s1,
+                          float* __restrict s2, float* __restrict s3,
+                          float* __restrict pw, const float* __restrict ca1,
+                          const float* __restrict ca2, const float* __restrict ca3,
+                          const float* __restrict ck, const float* __restrict cp) {
     x += 1e-25f;
-    float* __restrict s0 = mainAnaS[ch][0];
-    float* __restrict s1 = mainAnaS[ch][1];
-    float* __restrict s2 = mainAnaS[ch][2];
-    float* __restrict s3 = mainAnaS[ch][3];
-    float* __restrict pw = mainAnaPow[ch];
-    for (int i = 0; i < nb; ++i) {
-      const float a1 = anaA1[i], a2 = anaA2[i], a3 = anaA3[i];
+    for (int i = 0; i < count; ++i) {
+      const float a1 = ca1[i], a2 = ca2[i], a3 = ca3[i];
       float v3 = x - s1[i], v1 = a1 * s0[i] + a2 * v3;
       float v2 = s1[i] + a2 * s0[i] + a3 * v3;
       s0[i] = 2.f * v1 - s0[i]; s1[i] = 2.f * v2 - s1[i];
-      v3 = v1 * anaK[i] - s3[i];
+      v3 = v1 * ck[i] - s3[i];
       v1 = a1 * s2[i] + a2 * v3;
       v2 = s3[i] + a2 * s2[i] + a3 * v3;
       s2[i] = 2.f * v1 - s2[i]; s3[i] = 2.f * v2 - s3[i];
-      const float z = v1 * anaK[i];
-      pw[i] += (z*z - pw[i]) * anaPowCoef[i] + 1e-30f;
+      const float z = v1 * ck[i];
+      pw[i] += (z*z - pw[i]) * cp[i] + 1e-30f;
     }
   }
+  void analyseMain(int ch, float x) {
+    auto& s = mainAnaS[ch];
+    analyseBank(x, nb, s[0], s[1], s[2], s[3], mainAnaPow[ch],
+                anaA1, anaA2, anaA3, anaK, anaPowCoef);
+  }
   void analyseDetail(float (&states)[4][kBands],float (&power)[kBands],float x) {
-    // Shared two-stage bank, separate histories for each channel.
-    x += 1e-25f;
-    float* __restrict s0 = states[0];
-    float* __restrict s1 = states[1];
-    float* __restrict s2 = states[2];
-    float* __restrict s3 = states[3];
-    float* __restrict pw = power;
-    for (int i = 0; i < nb; ++i) {
-      const float a1 = anaA1[i], a2 = anaA2[i], a3 = anaA3[i];
-      float v3 = x - s1[i], v1 = a1 * s0[i] + a2 * v3;
-      float v2 = s1[i] + a2 * s0[i] + a3 * v3;
-      s0[i] = 2.f * v1 - s0[i]; s1[i] = 2.f * v2 - s1[i];
-      v3 = v1 * anaK[i] - s3[i];
-      v1 = a1 * s2[i] + a2 * v3;
-      v2 = s3[i] + a2 * s2[i] + a3 * v3;
-      s2[i] = 2.f * v1 - s2[i]; s3[i] = 2.f * v2 - s3[i];
-      const float z = v1 * anaK[i];
-      pw[i] += (z*z - pw[i]) * activePowCoef[i] + 1e-30f;
-    }
+    analyseBank(x, nb, states[0], states[1], states[2], states[3], power,
+                anaA1, anaA2, anaA3, anaK, activePowCoef);
   }
   float onsetStrength() const {
     return smoothstep((onsetFast - onsetSlow * 1.5f) / std::max(onsetFast, 1e-10f));
@@ -641,24 +630,8 @@ private:
 
   // detector d: sidechain -> two cascaded unity-peak band-passes per band -> smoothed power
   void analyse(float x) {
-    x += 1.0e-25f;
-    // state laid out per field (not per band) so the loop over bands vectorises
-    float* __restrict s0 = anaS[0]; float* __restrict s1 = anaS[1]; float* __restrict s2 = anaS[2]; float* __restrict s3 = anaS[3];
-    float* __restrict pw = anaPow;
-    for (int i = 0; i < nb; ++i) {
-      const float a1 = anaA1[i], a2 = anaA2[i], a3 = anaA3[i];
-      float v3 = x - s1[i];
-      float v1 = a1 * s0[i] + a2 * v3;
-      float v2 = s1[i] + a2 * s0[i] + a3 * v3;
-      s0[i] = 2.f * v1 - s0[i]; s1[i] = 2.f * v2 - s1[i];
-      const float y = v1 * anaK[i];
-      v3 = y - s3[i];
-      v1 = a1 * s2[i] + a2 * v3;
-      v2 = s3[i] + a2 * s2[i] + a3 * v3;
-      s2[i] = 2.f * v1 - s2[i]; s3[i] = 2.f * v2 - s3[i];
-      const float z = v1 * anaK[i];
-      pw[i] += (z * z - pw[i]) * activePowCoef[i] + 1.0e-30f;
-    }
+    analyseBank(x, nb, anaS[0], anaS[1], anaS[2], anaS[3], anaPow,
+                anaA1, anaA2, anaA3, anaK, activePowCoef);
   }
 
   static float stepBell(Bell& b, float x) {

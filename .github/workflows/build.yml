@@ -171,6 +171,17 @@ jobs:
           mkdir -p quality-artifacts
           ./performance_matrix > quality-artifacts/cpu_profile.csv
           cat quality-artifacts/cpu_profile.csv
+      - name: Shared analysis-bank exact parent parity and multi-instance profiling
+        run: |
+          mkdir -p bank-parent/unlinked_main quality-artifacts
+          set -o pipefail
+          for h in ZeroLatencyEngine SpacerDSP LevelSensitivity DetectorResponse SpectralIntelligence MixIntelligence ProtectionCurve KeyIntelligence; do
+            git show 9d68b1939ba12139a24e8c082b90302883d5b7e5:Source/$h.h | sed 's/namespace skell/namespace unlinked_main_skell/g' > bank-parent/unlinked_main/$h.h
+          done
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic -Werror -I Source -I bank-parent tests/main_link_efficiency.cpp -o bank_parent_parity
+          ./bank_parent_parity | tee quality-artifacts/bank-parent-parity.txt
+          g++ -O3 -std=c++17 -Wall -Wextra -Wpedantic -Werror -pthread -I Source tests/sustained_instances.cpp -o sustained_instances
+          ./sustained_instances 5 | tee quality-artifacts/sustained-instances.csv
       - name: Offline DSP sound check with 15-second dry/key/processed WAVs
         run: |
           g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic -I Source tests/audio_render.cpp -o audio_render
