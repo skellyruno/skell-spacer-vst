@@ -6,8 +6,48 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#if defined(SKELL_WITH_AVX2_BANK)
+// Exercise every remainder and check untouched guards on both sides of each
+// state array. The production engine uses at most 84 bands, with no padding.
+static bool allBankLengths() {
+  if(!spacerbank::available()) return true;
+  constexpr int capacity=skell::ZeroLatencyEngine::kBands;
+  using Row=std::array<float,capacity+2>;
+  for(int count=0;count<=capacity;++count) {
+    std::array<Row,5> scalar{},vector{};
+    Row a1{},a2{},a3{},k{},coef{};
+    for(int j=0;j<capacity+2;++j) {
+      const float g=.001f+.008f*static_cast<float>(j);
+      k[j]=.125f;a1[j]=1.f/(1.f+g*(g+k[j]));a2[j]=g*a1[j];a3[j]=g*a2[j];coef[j]=.003f;
+      for(int row=0;row<5;++row) scalar[row][j]=vector[row][j]=.0001f*static_cast<float>(j+row+1);
+    }
+    for(int n=0;n<257;++n) {
+      const float input=.2f*static_cast<float>(std::sin(.071*n));
+      const float x=input+1e-25f;
+      for(int j=1;j<=count;++j) {
+        float v3=x-scalar[1][j],v1=a1[j]*scalar[0][j]+a2[j]*v3;
+        float v2=scalar[1][j]+a2[j]*scalar[0][j]+a3[j]*v3;
+        scalar[0][j]=2.f*v1-scalar[0][j];scalar[1][j]=2.f*v2-scalar[1][j];
+        v3=v1*k[j]-scalar[3][j];v1=a1[j]*scalar[2][j]+a2[j]*v3;
+        v2=scalar[3][j]+a2[j]*scalar[2][j]+a3[j]*v3;
+        scalar[2][j]=2.f*v1-scalar[2][j];scalar[3][j]=2.f*v2-scalar[3][j];
+        const float z=v1*k[j];scalar[4][j]+=(z*z-scalar[4][j])*coef[j]+1e-30f;
+      }
+      spacerbank::analyseAVX2(input,count,vector[0].data()+1,vector[1].data()+1,
+        vector[2].data()+1,vector[3].data()+1,vector[4].data()+1,a1.data()+1,
+        a2.data()+1,a3.data()+1,k.data()+1,coef.data()+1);
+      if(scalar!=vector) { std::printf("Bank tail parity/guard failed at %d bands, sample %d\n",count,n);return false; }
+    }
+  }
+  std::printf("All %d band counts: exact state/power parity and intact guards\n",capacity+1);
+  return true;
+}
+#endif
 int main() {
   bool ok=true;
+#if defined(SKELL_WITH_AVX2_BANK)
+  ok=allBankLengths();
+#endif
   for(double rate:{8000.,44100.,48000.,96000.,192000.,384000.}) {
     auto a=std::make_unique<skell::ZeroLatencyEngine>();
     auto b=std::make_unique<skell::ZeroLatencyEngine>();
